@@ -1,0 +1,57 @@
+{
+  "entities": {
+    "Agent": {
+      "title": "Agent",
+      "description": "Agent data",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "status": { "type": "string" },
+        "trigger": { "type": "string" },
+        "lastExec": { "type": "string" },
+        "successRate": { "type": "number" },
+        "threshold": { "type": "number" }
+      },
+      "required": ["name", "status"]
+    },
+    "RecentAction": {
+      "title": "Recent Action",
+      "description": "Action data",
+      "type": "object",
+      "properties": {
+        "text": { "type": "string" },
+        "category": { "type": "string" },
+        "source": { "type": "string" },
+        "zip": { "type": "string" },
+        "time": { "type": "string" }
+      },
+      "required": ["text", "category", "source", "zip", "time"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Lead data",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "zip": { "type": "string" }
+      },
+      "required": ["name", "email"]
+    }
+  },
+  "firestore": {
+    "agents": {
+      "description": "Agents collection",
+      "schema": { "$ref": "Agent" }
+    },
+    "recentActions": {
+      "description": "Recent actions collection",
+      "schema": { "$ref": "RecentAction" }
+    },
+    "leads": {
+      "description": "Leads collection",
+      "schema": { "$ref": "Lead" }
+    }
+  }
+}

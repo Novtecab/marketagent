@@ -1,0 +1,7 @@
+{
+  "name": "Marketing Performance Dashboard",
+  "description": "Real-time marketing KPI and funnel performance dashboard for residential cleaning franchise.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+
