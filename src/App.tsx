@@ -7,7 +7,6 @@ import { useState, useEffect } from 'react';
 import { onSnapshot, collection } from 'firebase/firestore';
 import { db } from './lib/firebase';
 import { TrendingUp, TrendingDown, Download, CheckCircle, Clock, AlertCircle, X, Target, MessageSquare, BarChart3, Bot } from 'lucide-react';
-import { LineChart, Line, ResponsiveContainer } from 'recharts';
 import { motion } from 'motion/react';
 import { Sparkline } from './components/Sparkline';
 import { AgentModal } from './components/AgentModal';
@@ -16,36 +15,29 @@ import { KPIGoals } from './components/KPIGoals';
 import { PhaseIndicator } from './components/PhaseIndicator';
 import { AgentImpactSection } from './components/AgentImpactSection';
 import { RevenueDriverChart } from './components/RevenueDriverChart';
+import { City2GraphVisual } from './components/City2GraphVisual';
+import { 
+  getFranchiseKPIs, 
+  getFranchiseFunnelData, 
+  getFranchiseRecentActions,
+  FRANCHISES
+} from './data/franchiseData';
 
 const getAgentIcon = (name: string) => {
+  if (!name || typeof name !== 'string') return <Bot size={16} />;
   if (name.includes('Acquisition')) return <Target size={16} />;
   if (name.includes('Lead Response')) return <MessageSquare size={16} />;
   if (name.includes('Analytics')) return <BarChart3 size={16} />;
   return <Bot size={16} />;
 };
 
+
 export default function App() {
   const [showTarget, setShowTarget] = useState(false);
   const [selectedAgent, setSelectedAgent] = useState<any | null>(null);
   const [leadSource, setLeadSource] = useState('All');
   const [selectedFranchise, setSelectedFranchise] = useState('The Cleaning Authority');
-  const franchises = [
-    'The Cleaning Authority',
-    'Junkluggers',
-    'Homewatch CareGivers',
-    'Mosquito Squad',
-    'Lawn Squad',
-    'DoodyCalls',
-    'Woofies',
-    'Monster Tree Service',
-    'Screenmobile',
-    'One Hour Heating & Air',
-    'Benjamin Franklin Plumbing',
-    'Mister Sparky',
-    'DryMedic',
-    'Stop Restoration',
-    'ASP Pool Co'
-  ];
+  const franchises = FRANCHISES;
   const [actionFilter, setActionFilter] = useState('All');
   const [geoFilter, setGeoFilter] = useState<string[]>([]);
   const [lastSyncStatus, setLastSyncStatus] = useState<string>('Idle');
@@ -67,14 +59,23 @@ export default function App() {
   const updateAgent = (updatedAgent: any) => {
     setAgents(agents.map(a => a.id === updatedAgent.id ? updatedAgent : a));
   };
-  const [recentActions, setRecentActions] = useState([
-      { text: "Lead Response Agent: Sent SMS to lead #1234", category: "Lead", source: "TikTok", zip: "75001", time: "2m ago", icon: <CheckCircle size={14} className="text-emerald-500" /> },
-      { text: "Analytics Agent: Weekly report generated", category: "Analytics", source: "Meta", zip: "75002", time: "1h ago", icon: <Clock size={14} className="text-slate-400" /> },
-      { text: "Acquisition Agent: Alert - Ad Spend pacing ahead on Meta", category: "Sales", source: "Meta", zip: "75003", time: "3h ago", icon: <AlertCircle size={14} className="text-rose-500" /> },
-  ]);
+
+  const dynamicActionsRaw = getFranchiseRecentActions(selectedFranchise, geoFilter);
+  const recentActions = dynamicActionsRaw.map(act => {
+    let icon = <Clock size={14} className="text-slate-400" />;
+    if (act.category === 'Lead') {
+      icon = <CheckCircle size={14} className="text-emerald-500" />;
+    } else if (act.category === 'Sales') {
+      icon = <AlertCircle size={14} className="text-rose-500" />;
+    }
+    return {
+      ...act,
+      icon
+    };
+  });
 
   const filteredActions = (actionFilter === 'All' ? recentActions : recentActions.filter(a => a.category === actionFilter))
-    .filter(a => geoFilter.length === 0 || geoFilter.includes(a.zip));
+    .filter(a => !(geoFilter || []).length || (geoFilter || []).includes(a.zip));
 
   const acquisitionAgent = agents.find(a => a.name === 'Acquisition Agent' || a.name === 'Acquisition & Audience Agent');
   const recommendations = agents
@@ -85,12 +86,48 @@ export default function App() {
       actionNeeded: 'Reallocate'
     }));
 
-  const kpis = [
-    { label: "Leads/Month", value: "98", trend: "+12%", isUp: true, raw: "Last Period: 87", history: [80, 85, 78, 90, 88, 92, 98], driver: "Driven by increased Meta ad efficiency", projection: [100, 102, 105, 107] },
-    { label: "Appt. Conversion", value: "26%", trend: "-2%", isUp: false, raw: "Last Period: 28%", history: [30, 29, 28, 28, 27, 26, 26], driver: "Driven by improved lead scoring", projection: [25, 25, 24, 24] },
-    { label: "New Clients", value: "17", trend: "+5%", isUp: true, raw: "Last Period: 16", history: [12, 13, 14, 15, 15, 16, 17], driver: "Driven by referral surge", projection: [17, 18, 18, 19] },
-    { label: "Blended CAC", value: "$320", trend: "-8%", isUp: false, raw: "Last Period: $348", history: [380, 370, 360, 350, 340, 330, 320], driver: "Impacted by seasonal search volume dip", projection: [330, 325, 320, 315] },
-    { label: "Monthly Revenue", value: "$85k", trend: "+15%", isUp: true, raw: "Last Period: $74k", history: [70, 72, 75, 78, 80, 82, 85], driver: "Driven by higher-ticket recurring packages", projection: [88, 92, 95, 100] },
+  const kpis = getFranchiseKPIs(selectedFranchise);
+
+  // Dynamic pipeline calculation
+  const { funnel: zipBaseFunnel, targets: zipBaseTargets } = getFranchiseFunnelData(selectedFranchise);
+  const activeZips = geoFilter.length > 0 ? geoFilter : Object.keys(zipBaseFunnel);
+  const sourceFactors: Record<string, number> = {
+    'All': 1.0,
+    'Meta': 0.45,
+    'TikTok': 0.30,
+    'Referrals': 0.18,
+    'Direct': 0.07,
+  };
+  const currentFactor = sourceFactors[leadSource] || 1.0;
+
+  let totalActual = { lead: 0, visit: 0, quote: 0, sale: 0 };
+  let totalTarget = { lead: 0, visit: 0, quote: 0, sale: 0 };
+
+  activeZips.forEach(zip => {
+    const act = zipBaseFunnel[zip] || { lead: 0, visit: 0, quote: 0, sale: 0 };
+    const tgt = zipBaseTargets[zip] || { lead: 0, visit: 0, quote: 0, sale: 0 };
+
+    totalActual.lead += Math.round(act.lead * currentFactor);
+    totalActual.visit += Math.round(act.visit * currentFactor);
+    totalActual.quote += Math.round(act.quote * currentFactor);
+    totalActual.sale += Math.round(act.sale * currentFactor);
+
+    totalTarget.lead += Math.round(tgt.lead * currentFactor);
+    totalTarget.visit += Math.round(tgt.visit * currentFactor);
+    totalTarget.quote += Math.round(tgt.quote * currentFactor);
+    totalTarget.sale += Math.round(tgt.sale * currentFactor);
+  });
+
+  const maxJourneyVal = Math.max(
+    totalActual.lead, totalActual.visit, totalActual.quote, totalActual.sale,
+    totalTarget.lead, totalTarget.visit, totalTarget.quote, totalTarget.sale
+  ) || 100;
+
+  const dynamicJourneyItems = [
+    { label: "Lead", actual: totalActual.lead, target: totalTarget.lead },
+    { label: "Visit", actual: totalActual.visit, target: totalTarget.visit },
+    { label: "Quote", actual: totalActual.quote, target: totalTarget.quote },
+    { label: "Sale", actual: totalActual.sale, target: totalTarget.sale },
   ];
 
   return (
@@ -156,7 +193,7 @@ export default function App() {
                     <p className="text-2xl font-semibold">{tile.value}</p>
                     <div className={`flex items-center gap-0.5 text-sm font-medium ${tile.isUp ? 'text-emerald-600' : 'text-rose-600'}`}>
                       {tile.isUp ? <TrendingUp size={14} /> : <TrendingDown size={14} />}
-                      <span>{tile.trend}</span>
+                      <span>{tile.trend}{tile.label === 'Monthly Revenue' ? ' MoM' : ''}</span>
                     </div>
                   </div>
                 </div>
@@ -191,19 +228,33 @@ export default function App() {
               </div>
             </div>
             {/* Visualization */}
-            <div className="h-48 flex items-end gap-2 bg-slate-50 p-4 rounded-lg">
-              {[
-                { label: "Lead", actual: "40", target: "60" },
-                { label: "Visit", actual: "60", target: "75" },
-                { label: "Quote", actual: "80", target: "90" },
-                { label: "Sale", actual: "100", target: "100" },
-              ].map((item, i) => (
+            <div className="h-48 flex items-end gap-3 bg-slate-50 p-4 rounded-lg">
+              {dynamicJourneyItems.map((item, i) => (
                 <div key={i} className="flex flex-col items-center flex-1 gap-2">
-                  <div className="w-full flex items-end gap-1 h-32">
-                    <div className="flex-1 bg-slate-400 rounded-t" style={{ height: `${item.actual}%` }}></div>
-                    {showTarget && <div className="flex-1 bg-slate-200 rounded-t" style={{ height: `${item.target}%` }}></div>}
+                  <div className="w-full flex items-end gap-1.5 h-32">
+                    <div 
+                      className="flex-1 bg-sky-500/85 rounded-t relative group transition-all duration-300 hover:bg-sky-600 cursor-help" 
+                      style={{ height: `${(item.actual / maxJourneyVal) * 100}%` }}
+                    >
+                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover:block bg-slate-800 text-white text-[10px] px-2 py-1 rounded shadow whitespace-nowrap z-30 font-mono">
+                        Actual: {item.actual}
+                      </div>
+                    </div>
+                    {showTarget && (
+                      <div 
+                        className="flex-1 bg-slate-200 rounded-t relative group transition-all duration-300 hover:bg-slate-300 cursor-help" 
+                        style={{ height: `${(item.target / maxJourneyVal) * 100}%` }}
+                      >
+                        <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 hidden group-hover:block bg-slate-600 text-white text-[10px] px-2 py-1 rounded shadow whitespace-nowrap z-30 font-mono">
+                          Target: {item.target}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                  <p className="text-xs text-slate-500 font-medium">{item.label}</p>
+                  <div className="text-center">
+                    <p className="text-xs text-slate-600 font-semibold">{item.label}</p>
+                    <p className="text-[10px] text-slate-400 font-mono">{item.actual}</p>
+                  </div>
                 </div>
               ))}
             </div>
@@ -218,17 +269,20 @@ export default function App() {
                 </tr>
               </thead>
               <tbody>
-                {[
-                  { label: "Lead", actual: 40, target: 60 },
-                  { label: "Visit", actual: 60, target: 75 },
-                  { label: "Quote", actual: 80, target: 90 },
-                  { label: "Sale", actual: 100, target: 100 },
-                ].map(item => (
-                  <tr key={item.label} className="border-b">
-                    <td className="py-2 font-medium">{item.label}</td>
-                    <td className="py-2">{item.actual}</td>
-                    <td className="py-2">{item.target}</td>
-                    <td className="py-2 font-semibold text-rose-500">{(item.target - item.actual) > 0 ? `-${item.target - item.actual}` : '0'}</td>
+                {dynamicJourneyItems.map(item => (
+                  <tr key={item.label} className="border-b hover:bg-slate-50/50 transition-colors">
+                    <td className="py-2.5 font-semibold text-slate-700">{item.label}</td>
+                    <td className="py-2.5 font-mono text-slate-600">{item.actual}</td>
+                    <td className="py-2.5 font-mono text-slate-600">{item.target}</td>
+                    <td className="py-2.5 font-semibold font-mono">
+                      {item.target - item.actual > 0 ? (
+                        <span className="text-rose-600">
+                          -{item.target - item.actual} ({Math.round(((item.target - item.actual) / item.target) * 100)}% gap)
+                        </span>
+                      ) : (
+                        <span className="text-emerald-600">Goal Met</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -236,8 +290,8 @@ export default function App() {
           </div>
           
           <div className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-6">
-             <LeadHeatmap geoFilter={geoFilter} onZipClick={toggleGeoFilter} />
-             <RevenueDriverChart leadSource={leadSource} />
+             <LeadHeatmap geoFilter={geoFilter} onZipClick={toggleGeoFilter} selectedFranchise={selectedFranchise} />
+             <RevenueDriverChart leadSource={leadSource} geoFilter={geoFilter} selectedFranchise={selectedFranchise} />
              <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-100">
                <h2 className="text-xl font-semibold mb-6">Agent Strategy & 90-Day Plan</h2>
                <div className="prose prose-slate max-w-none text-slate-700 text-sm">
@@ -299,21 +353,28 @@ export default function App() {
        
                  <h3 className="text-base font-semibold text-slate-900 mt-6">2. 90-Day Implementation Plan</h3>
                  <ul className="list-disc list-inside mb-4 ml-2">
-                   <li><strong>Weeks 1–2:</strong> Discovery, data mapping, and tracking plumbing.</li>
-                   <li><strong>Weeks 3–4:</strong> Lead Response/Content prototypes and Dashboard v1.</li>
-                   <li><strong>Weeks 5–8:</strong> Test campaigns with agent-in-the-loop and iteration.</li>
-                   <li><strong>Weeks 9–12:</strong> Workflow hardening, automation handoff, and audience optimization.</li>
+                   <li><strong>Weeks 1–2: INITIALIZE:</strong> Boot autonomous Agent Development Kit nodes at <a href="https://adk.dev/" target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:text-indigo-550 underline font-semibold">adk.dev</a>. Set up secure state router coordinates, declare tool-calling schema interfaces, and map API pipeline triggers to inbound customer streams.</li>
+                   <li><strong>Weeks 3–4: PROTOTYPE:</strong> Deploy ADK-powered Lead Interceptors. Embed real-time Gemini analysis pipelines to detect high-severity local revenue gaps and trigger proactive notifications.</li>
+                   <li><strong>Weeks 5–8: ORCHESTRATE:</strong> Launch autonomous response chains. Setup secure human-in-the-loop escalation paths so agent-to-human hands-offs are smooth and context-preserved.</li>
+                   <li><strong>Weeks 9–12: OPTIMIZE:</strong> Connect City2Graph spatial metrics directly to state variables inside <a href="https://adk.dev/" target="_blank" rel="noopener noreferrer" className="text-indigo-600 hover:text-indigo-550 underline font-semibold">adk.dev</a>. Scale marketing budgets across neighboring regions based on real-time conversions.</li>
                  </ul>
-                 <h3 className="text-base font-semibold text-slate-900">3. Geospatial Support (City2Graph)</h3>
-                 <p>City2Graph will be used as a specialized tool for spatial network analysis to identify micro-clusters for geofencing and lead scoring enhancements.</p>
+                 <h3 className="text-base font-semibold text-slate-900">3. Spatial Intelligence (City2Graph Support)</h3>
+                 <p>Rather than operating on isolated zipcode cells, we employ <strong>City2Graph</strong> spatial network models. By determining topological graph paths, we find true spatial clusters, optimize bidding parameters on adjacent boundaries, and proactively coordinate our human and digital teams.
+                  </p>
+                  <p className="text-xs text-slate-500 italic mt-2.5">
+                    See the interactive visual network diagram below for real-time mesh diagnostics.</p>
                </div>
              </div>
           </div>
-          <AgentImpactSection agents={agents} />
+          {/* Dynamic interactive Geospatial City2Graph Visual Support */}
+          <div className="md:col-span-2">
+            <City2GraphVisual selectedFranchise={selectedFranchise} />
+          </div>
+          <AgentImpactSection agents={agents} geoFilter={geoFilter} selectedFranchise={selectedFranchise} />
         </div>
 
         <div className="lg:col-span-1">
-          <KPIGoals />
+          <KPIGoals selectedFranchise={selectedFranchise} />
         </div>
       </div>
     </div>
